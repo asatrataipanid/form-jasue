@@ -3,6 +3,8 @@ import {
   CheckCircle2,
   Download,
   Eye,
+  Loader2,
+  RefreshCw,
   Search,
   Trash2,
   X,
@@ -13,13 +15,34 @@ interface SubmissionsSectionProps {
   registrations: KolRegistration[];
   onUpdateStatus: (id: string, status: KolRegistration['status']) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
+  onSyncSheets: () => Promise<{ synced: number; error?: string }>;
 }
 
 export const SubmissionsSection: React.FC<SubmissionsSectionProps> = ({
   registrations,
   onUpdateStatus,
   onDelete,
+  onSyncSheets,
 }) => {
+  const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const unsyncedCount = registrations.filter((r) => !r.sheetSynced).length;
+
+  const handleSync = async () => {
+    setSyncing(true);
+    setSyncMsg(null);
+    try {
+      const { synced, error } = await onSyncSheets();
+      if (error) setSyncMsg({ ok: false, text: `Sync gagal (${synced} terkirim): ${error}` });
+      else if (synced === 0) setSyncMsg({ ok: true, text: 'Semua data sudah ada di Google Sheets.' });
+      else setSyncMsg({ ok: true, text: `${synced} data berhasil dikirim ke Google Sheets.` });
+    } catch {
+      setSyncMsg({ ok: false, text: 'Sync gagal: koneksi bermasalah.' });
+    } finally {
+      setSyncing(false);
+    }
+  };
+
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | KolRegistration['status']>('ALL');
   const [previewEntry, setPreviewEntry] = useState<KolRegistration | null>(null);
@@ -109,12 +132,28 @@ export const SubmissionsSection: React.FC<SubmissionsSectionProps> = ({
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
+              onClick={handleSync}
+              disabled={syncing}
+              className="px-4 py-2.5 bg-[#F06292] hover:bg-[#EC407A] disabled:opacity-60 text-[#FFFFFF] text-xs font-semibold rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
+            >
+              {syncing ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+              <span>
+                Sync ke Google Sheets{unsyncedCount > 0 ? ` (${unsyncedCount} belum)` : ''}
+              </span>
+            </button>
+            <button
+              type="button"
               onClick={handleExportCsv}
               className="px-4 py-2.5 bg-[#FFFFFF] hover:bg-[#FFE2D8] border border-[#F2CACA] text-[#000000] text-xs font-semibold rounded-xl transition-colors flex items-center gap-2 whitespace-nowrap shrink-0 cursor-pointer min-h-[40px]"
             >
               <Download className="w-4 h-4 text-[#EC407A]" />
-              <span>Unduh CSV (Google Sheets)</span>
+              <span>Unduh CSV</span>
             </button>
+            {syncMsg && (
+              <p className={`basis-full text-xs ${syncMsg.ok ? 'text-green-700' : 'text-red-600'}`}>
+                {syncMsg.text}
+              </p>
+            )}
           </div>
         </div>
 

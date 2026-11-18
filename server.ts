@@ -288,12 +288,8 @@ async function startServer() {
   });
 
   app.post('/api/admin/sheets/sync', async (_req, res) => {
-    if (!sheetsEnabled()) {
-      res.status(400).json({ error: 'Google Sheets belum dikonfigurasi di .env.' });
-      return;
-    }
-    await syncPendingToSheet();
-    res.json({ registrations: listRegistrations().map((r) => toDto(r, true)) });
+    const result = await syncPendingToSheet();
+    res.json({ ...result, registrations: listRegistrations().map((r) => toDto(r, true)) });
   });
 
   app.use('/api', (_req, res) => {

@@ -81,16 +81,22 @@ function toSheetRow(r: RegistrationRow): (string | number)[] {
   ];
 }
 
-let running: Promise<void> | null = null;
+export interface SyncResult {
+  synced: number;
+  error?: string;
+}
+
+let running: Promise<SyncResult> | null = null;
 
 /** Append all not-yet-synced rows. Safe to call repeatedly; calls are serialized. */
-export function syncPendingToSheet(): Promise<void> {
-  if (!sheetsEnabled()) return Promise.resolve();
+export function syncPendingToSheet(): Promise<SyncResult> {
+  if (!sheetsEnabled()) return Promise.resolve({ synced: 0, error: 'Google Sheets belum dikonfigurasi di .env.' });
   if (running) return running;
   running = (async () => {
+    let synced = 0;
     try {
       const pending = listUnsynced();
-      if (!pending.length) return;
+      if (!pending.length) return { synced };
       await ensureHeader();
       for (const row of pending) {
         // RAW => values are stored as plain text, so "=FORMULA()" input can't execute.
@@ -99,9 +105,13 @@ export function syncPendingToSheet(): Promise<void> {
           body: JSON.stringify({ values: [toSheetRow(row)] }),
         });
         markSynced(row.id);
+        synced++;
       }
+      return { synced };
     } catch (err) {
-      console.error('[sheets] sync failed (will retry):', (err as Error).message);
+      const message = (err as Error).message;
+      console.error('[sheets] sync failed (will retry):', message);
+      return { synced, error: message.slice(0, 300) };
     } finally {
       running = null;
     }

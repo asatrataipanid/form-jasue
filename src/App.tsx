@@ -287,6 +287,17 @@ export default function App() {
     }
   };
 
+  const handleSyncSheets = async (): Promise<{ synced: number; error?: string }> => {
+    const res = await fetch('/api/admin/sheets/sync', { method: 'POST' });
+    if (res.status === 401) {
+      setAdminAuthed(false);
+      return { synced: 0, error: 'Sesi habis, silakan login ulang.' };
+    }
+    const data = await res.json();
+    if (Array.isArray(data.registrations)) setRegistrations(data.registrations);
+    return { synced: data.synced ?? 0, error: data.error };
+  };
+
   const handleSaveConfig = async (partial: Partial<CampaignConfig>) => {
     const updated = { ...config, ...partial };
     setConfig(updated);
@@ -391,6 +402,7 @@ export default function App() {
             registrations={registrations}
             onUpdateStatus={handleUpdateStatus}
             onDelete={handleDeleteRegistration}
+            onSyncSheets={handleSyncSheets}
           />
           <GFormSyncSection
             config={config}
