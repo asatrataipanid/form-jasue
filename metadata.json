@@ -1,0 +1,8 @@
+{
+  "name": "JASEU HAIRGLOW AFFAIR — KOL & Affiliate Registration",
+  "description": "Official KOL & Affiliate registration portal and Google Forms builder for JASEU HAIRGLOW AFFAIR campaign, styled with the official jaseu.co.id color palette.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

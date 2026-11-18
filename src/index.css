@@ -1,0 +1,60 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    /* Official jaseu.co.id Color Palette Tokens */
+    --jaseu-bg-canvas: #FDF2F2;
+    --jaseu-bg-soft: #FDF5F8;
+    --jaseu-surface: #FFFFFF;
+    --jaseu-border-soft: #F2CACA;
+    --jaseu-border-muted: #F2CFCF;
+    --jaseu-peach-light: #FFE2D8;
+    --jaseu-peach-warm: #F5CFBE;
+    --jaseu-terracotta-soft: #EDBFAA;
+    --jaseu-rose-blush: #F9C4C3;
+    --jaseu-pink-soft: #F48FB1;
+    --jaseu-pink-primary: #F06292;
+    --jaseu-pink-accent: #F44D93;
+    --jaseu-pink-hover: #EC407A;
+    --jaseu-text-dark: #000000;
+    --jaseu-text-body: #313131;
+    --jaseu-text-muted: #3B3B3B;
+  }
+
+  body {
+    font-family: "DM Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+    background-color: #FDF2F2;
+    color: #313131;
+    overflow-x: hidden;
+  }
+
+  h1, h2, h3, .font-serif-display {
+    font-family: "Playfair Display", Georgia, serif;
+  }
+
+  .font-mono-tabular {
+    font-family: "JetBrains Mono", monospace;
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+/* Smooth focus rings & accessible interactions */
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible,
+button:focus-visible,
+a:focus-visible {
+  outline: 2px solid #EC407A;
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::before,
+  ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
