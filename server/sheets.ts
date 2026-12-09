@@ -1,12 +1,14 @@
 import crypto from 'crypto';
-import { RegistrationRow, listUnsynced, markSynced } from './db';
+import {
+  ensureSheetColumn,
+  getSheetColumns,
+  getVersion,
+  listUnsyncedSubmissions,
+  markSubmissionSynced,
+} from './db';
+import { DEFAULT_FIELD_IDS, displayAnswer, FormSchema, SubmissionSummary } from '../shared/form';
 
 const SCOPE = 'https://www.googleapis.com/auth/spreadsheets';
-const HEADER = [
-  'Waktu Daftar (WIB)', 'Kode Registrasi', 'Nama Lengkap', 'Instagram', 'IG Followers',
-  'TikTok', 'TikTok Followers', 'Total Followers', 'Status', 'Link Bukti Follow', 'Nama File Asli',
-];
-
 const cfg = () => ({
   email: process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL || '',
   key: (process.env.GOOGLE_PRIVATE_KEY || '').replace(/\\n/g, '\n'),
@@ -20,18 +22,16 @@ export function sheetsEnabled(): boolean {
 }
 
 let cachedToken: { value: string; exp: number } | null = null;
-
 async function getAccessToken(): Promise<string> {
   if (cachedToken && cachedToken.exp > Date.now() + 60_000) return cachedToken.value;
   const c = cfg();
-  const now = Math.floor(Date.now() / 1000);
-  const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+  const time = Math.floor(Date.now() / 1000);
+  const b64 = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url');
   const unsigned = `${b64({ alg: 'RS256', typ: 'JWT' })}.${b64({
-    iss: c.email, scope: SCOPE, aud: 'https://oauth2.googleapis.com/token', iat: now, exp: now + 3600,
+    iss: c.email, scope: SCOPE, aud: 'https://oauth2.googleapis.com/token', iat: time, exp: time + 3600,
   })}`;
   const signature = crypto.sign('RSA-SHA256', Buffer.from(unsigned), c.key).toString('base64url');
-
-  const res = await fetch('https://oauth2.googleapis.com/token', {
+  const response = await fetch('https://oauth2.googleapis.com/token', {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
     body: new URLSearchParams({
@@ -39,77 +39,119 @@ async function getAccessToken(): Promise<string> {
       assertion: `${unsigned}.${signature}`,
     }),
   });
-  if (!res.ok) throw new Error(`Google token error ${res.status}: ${await res.text()}`);
-  const json = (await res.json()) as { access_token: string; expires_in: number };
+  if (!response.ok) throw new Error(`Google token error ${response.status}: ${await response.text()}`);
+  const json = await response.json() as { access_token: string; expires_in: number };
   cachedToken = { value: json.access_token, exp: Date.now() + json.expires_in * 1000 };
-  return json.access_token;
+  return cachedToken.value;
 }
 
 async function sheetsFetch(pathAndQuery: string, init?: RequestInit) {
-  const c = cfg();
   const token = await getAccessToken();
-  const res = await fetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(c.sheetId)}${pathAndQuery}`,
+  const response = await fetch(
+    `https://sheets.googleapis.com/v4/spreadsheets/${encodeURIComponent(cfg().sheetId)}${pathAndQuery}`,
     { ...init, headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' } }
   );
-  if (!res.ok) throw new Error(`Sheets API ${res.status}: ${await res.text()}`);
-  return res.json() as Promise<any>;
+  if (!response.ok) throw new Error(`Sheets API ${response.status}: ${await response.text()}`);
+  return response.json() as Promise<any>;
 }
 
 const range = (suffix: string) => encodeURIComponent(`'${cfg().sheetName.replace(/'/g, "''")}'!${suffix}`);
-
-let headerChecked = false;
-async function ensureHeader() {
-  if (headerChecked) return;
-  const data = await sheetsFetch(`/values/${range('A1:A1')}`);
-  if (!data.values?.length) {
-    await sheetsFetch(`/values/${range('A1')}?valueInputOption=RAW`, {
-      method: 'PUT',
-      body: JSON.stringify({ values: [HEADER] }),
-    });
+const columnName = (index: number) => {
+  let value = index + 1;
+  let result = '';
+  while (value > 0) {
+    value--;
+    result = String.fromCharCode(65 + (value % 26)) + result;
+    value = Math.floor(value / 26);
   }
-  headerChecked = true;
+  return result;
+};
+
+function seedLegacyCompatibleColumns() {
+  ensureSheetColumn('$createdAt', 'Waktu Daftar (WIB)');
+  ensureSheetColumn('$registrationCode', 'Kode Registrasi');
+  ensureSheetColumn(DEFAULT_FIELD_IDS.fullName, 'Nama Lengkap');
+  ensureSheetColumn(DEFAULT_FIELD_IDS.igUsername, 'Instagram');
+  ensureSheetColumn(DEFAULT_FIELD_IDS.igFollowers, 'IG Followers');
+  ensureSheetColumn(DEFAULT_FIELD_IDS.tiktokUsername, 'TikTok');
+  ensureSheetColumn(DEFAULT_FIELD_IDS.tiktokFollowers, 'TikTok Followers');
+  ensureSheetColumn('$rule:rule-min-followers', 'Total Followers');
+  ensureSheetColumn('$status', 'Status');
+  ensureSheetColumn(DEFAULT_FIELD_IDS.followProof, 'Link Bukti Follow');
+  ensureSheetColumn('$proofOriginalName', 'Nama File Asli');
 }
 
-function toSheetRow(r: RegistrationRow): (string | number)[] {
+async function ensureHeaders(schema: FormSchema) {
+  seedLegacyCompatibleColumns();
+  for (const field of schema.fields.filter((field) => field.type !== 'content')) {
+    ensureSheetColumn(field.id, field.label);
+  }
+  const columns = getSheetColumns();
+  const headers = Array(Math.max(...columns.map((column) => column.column_index)) + 1).fill('');
+  for (const column of columns) headers[column.column_index] = column.header_label;
+  const last = columnName(headers.length - 1);
+  await sheetsFetch(`/values/${range(`A1:${last}1`)}?valueInputOption=RAW`, {
+    method: 'PUT',
+    body: JSON.stringify({ values: [headers] }),
+  });
+}
+
+function rowFor(submission: SubmissionSummary, schema: FormSchema): Array<string | number> {
+  const columns = getSheetColumns();
+  const row: Array<string | number> = Array(Math.max(...columns.map((column) => column.column_index)) + 1).fill('');
+  const byId = new Map(columns.map((column) => [column.field_id, column.column_index]));
+  const set = (id: string, value: string | number) => {
+    const index = byId.get(id);
+    if (index !== undefined) row[index] = value;
+  };
+  set('$createdAt', new Date(submission.createdAt).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' }));
+  set('$registrationCode', submission.registrationCode);
+  set('$status', submission.status);
   const base = (process.env.APP_URL || '').replace(/\/$/, '');
-  const wib = new Date(r.created_at).toLocaleString('id-ID', { timeZone: 'Asia/Jakarta' });
-  return [
-    wib, r.registration_code, r.full_name, r.ig_username, r.ig_followers,
-    r.tiktok_username, r.tiktok_followers, r.total_followers, r.status,
-    `${base}/api/admin/registrations/${r.id}/proof`, r.proof_original_name,
-  ];
+  for (const field of schema.fields) {
+    if (field.type === 'content') continue;
+    if (field.type === 'file') {
+      const file = submission.files[field.id];
+      if (file) set(field.id, `${base}${file.url}`);
+    } else {
+      set(field.id, displayAnswer(field, submission.answers[field.id]));
+    }
+  }
+  for (const rule of schema.rules) {
+    const total = rule.fieldIds.reduce((sum, id) => sum + (Number(submission.answers[id]) || 0), 0);
+    set(`$rule:${rule.id}`, total);
+  }
+  const firstFile = Object.values(submission.files)[0];
+  if (firstFile) set('$proofOriginalName', firstFile.originalName);
+  return row;
 }
 
-export interface SyncResult {
-  synced: number;
-  error?: string;
-}
-
+export interface SyncResult { synced: number; error?: string }
 let running: Promise<SyncResult> | null = null;
 
-/** Append all not-yet-synced rows. Safe to call repeatedly; calls are serialized. */
 export function syncPendingToSheet(): Promise<SyncResult> {
   if (!sheetsEnabled()) return Promise.resolve({ synced: 0, error: 'Google Sheets belum dikonfigurasi di .env.' });
   if (running) return running;
   running = (async () => {
     let synced = 0;
     try {
-      const pending = listUnsynced();
-      if (!pending.length) return { synced };
-      await ensureHeader();
-      for (const row of pending) {
-        // RAW => values are stored as plain text, so "=FORMULA()" input can't execute.
-        await sheetsFetch(`/values/${range('A:K')}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, {
+      for (const submission of listUnsyncedSubmissions()) {
+        const version = getVersion(submission.formVersionId);
+        if (!version) throw new Error(`Form version ${submission.formVersionId} tidak ditemukan.`);
+        const schema = JSON.parse(version.schema_json) as FormSchema;
+        await ensureHeaders(schema);
+        const columns = getSheetColumns();
+        const last = columnName(Math.max(...columns.map((column) => column.column_index)));
+        await sheetsFetch(`/values/${range(`A:${last}`)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`, {
           method: 'POST',
-          body: JSON.stringify({ values: [toSheetRow(row)] }),
+          body: JSON.stringify({ values: [rowFor(submission, schema)] }),
         });
-        markSynced(row.id);
+        markSubmissionSynced(submission.id);
         synced++;
       }
       return { synced };
-    } catch (err) {
-      const message = (err as Error).message;
+    } catch (error) {
+      const message = (error as Error).message;
       console.error('[sheets] sync failed (will retry):', message);
       return { synced, error: message.slice(0, 300) };
     } finally {
