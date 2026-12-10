@@ -4,6 +4,7 @@ import multer from 'multer';
 import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
+import { ZipFile } from 'yazl';
 import { fileURLToPath } from 'url';
 import {
   ASSET_DIR,
@@ -22,7 +23,6 @@ import {
   publishDraft,
   restoreVersionToDraft,
   saveCampaignDraft,
-  updateSubmissionStatus,
 } from './server/db';
 import {
   adminConfigured,
@@ -38,13 +38,13 @@ import {
   FormSchema,
   PageConfig,
   displayAnswer,
+  normalizePageConfig,
   validateAnswers,
   validateSchema,
 } from './shared/form';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const isDev = process.env.NODE_ENV === 'development';
-const STATUSES = ['Approved', 'Reviewed', 'Pending'] as const;
 const SESSION_SECRET = process.env.SESSION_SECRET || 'development-only-form-token-secret';
 
 const upload = multer({
@@ -96,6 +96,21 @@ function validatePage(page: PageConfig): string[] {
   if (!page.successTitle?.trim()) errors.push('Judul sukses wajib diisi.');
   if (page.bannerUrl && !page.bannerAlt?.trim()) errors.push('Alt text banner wajib diisi.');
   if (page.focalX < 0 || page.focalX > 100 || page.focalY < 0 || page.focalY > 100) errors.push('Focal point banner tidak valid.');
+  if (!Array.isArray(page.socialMedia)) errors.push('Konfigurasi social media tidak valid.');
+  if ((page.socialMedia || []).length > 20) errors.push('Maksimal 20 akun social media.');
+  const socialIds = new Set<string>();
+  for (const social of page.socialMedia || []) {
+    if (!social.id || socialIds.has(social.id)) errors.push('ID social media tidak valid atau duplikat.');
+    socialIds.add(social.id);
+    if (!social.name?.trim()) errors.push('Nama social media wajib diisi.');
+    if (!social.username?.trim()) errors.push(`Username ${social.name || 'social media'} wajib diisi.`);
+    try {
+      const url = new URL(social.url);
+      if (!['http:', 'https:'].includes(url.protocol)) throw new Error('invalid protocol');
+    } catch {
+      errors.push(`Link ${social.name || 'social media'} tidak valid.`);
+    }
+  }
   return errors;
 }
 
@@ -104,14 +119,24 @@ function versionPayload(version: ReturnType<typeof getPublishedVersion>) {
     id: version.id,
     versionNumber: version.version_number,
     schema: JSON.parse(version.schema_json) as FormSchema,
-    page: JSON.parse(version.page_json) as PageConfig,
+    page: normalizePageConfig(JSON.parse(version.page_json)),
     publishedAt: version.published_at,
   };
 }
 
-function csvCell(value: unknown): string {
-  const text = String(value ?? '');
+function csvCell(value: unknown, allowFormula = false): string {
+  let text = String(value ?? '');
+  if (!allowFormula && /^[=+\-@\t\r]/.test(text)) text = `'${text}`;
   return /[",\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function archiveName(value: string, fallback: string): string {
+  return safeName(value, fallback).replace(/\s+/g, '_');
+}
+
+function localFileLink(relativePath: string, label: string): string {
+  const escapeFormula = (value: string) => value.replace(/"/g, '""');
+  return `=HYPERLINK("${escapeFormula(relativePath)}","${escapeFormula(label)}")`;
 }
 
 export async function createApp() {
@@ -224,12 +249,13 @@ export async function createApp() {
   app.put('/api/admin/campaign/draft', (req, res) => {
     const input = req.body as Partial<CampaignDraft>;
     if (!input.schema || !input.page) return res.status(400).json({ error: 'Draft tidak lengkap.' });
-    const errors = [...validateSchema(input.schema), ...validatePage(input.page)];
+    const page = normalizePageConfig(input.page);
+    const errors = [...validateSchema(input.schema), ...validatePage(page)];
     if (errors.length) return res.status(400).json({ error: errors[0], errors });
     try {
       const draft = saveCampaignDraft({
         schema: input.schema,
-        page: input.page,
+        page,
       }, Number(req.body.revision));
       res.json({ draft });
     } catch (error) {
@@ -271,7 +297,7 @@ export async function createApp() {
     res.json({ submissions: listSubmissions(), versions: listVersions().map(versionPayload), draft: getCampaignDraft() });
   });
 
-  app.get('/api/admin/submissions/export.csv', (_req, res) => {
+  app.get('/api/admin/submissions/export.zip', (_req, res) => {
     const submissions = listSubmissions();
     const versions = new Map(listVersions().map((version) => [version.id, version]));
     const fieldMap = new Map<string, string>();
@@ -280,23 +306,48 @@ export async function createApp() {
       for (const field of schema.fields) if (field.type !== 'content') fieldMap.set(field.id, field.label);
     }
     const fieldIds = [...fieldMap.keys()];
-    const headers = ['Kode Registrasi', 'Waktu Daftar', 'Nama/Identitas', 'Status', 'Versi', ...fieldIds.map((id) => fieldMap.get(id)!)];
+    const archiveFiles: Array<{ source: string; destination: string }> = [];
+    const headers = ['Kode Registrasi', 'Waktu Daftar', 'Nama/Identitas', 'Versi', ...fieldIds.map((id) => fieldMap.get(id)!)];
     const rows = submissions.map((submission) => {
       const version = versions.get(submission.formVersionId)!;
       const schema = JSON.parse(version.schema_json) as FormSchema;
       const fields = new Map(schema.fields.map((field) => [field.id, field]));
-      return [submission.registrationCode, submission.createdAt, submission.identityValue, submission.status, submission.versionNumber,
+      return [submission.registrationCode, submission.createdAt, submission.identityValue, submission.versionNumber,
         ...fieldIds.map((id) => {
-          const file = submission.files[id];
-          if (file) return file.originalName;
+          const uploaded = submission.files[id];
+          if (uploaded) {
+            const fileRow = getSubmissionFile(submission.id, id);
+            const source = fileRow && path.join(UPLOAD_DIR, path.basename(fileRow.stored_name));
+            if (!source || !fs.existsSync(source)) return 'File tidak ditemukan';
+            const fieldLabel = fields.get(id)?.label || fieldMap.get(id) || id;
+            const destination = path.posix.join(
+              'bukti',
+              archiveName(submission.registrationCode, submission.id),
+              `${archiveName(fieldLabel, id)}_${archiveName(id, 'file')}_${archiveName(fileRow.original_name, uploaded.originalName)}`,
+            );
+            archiveFiles.push({ source, destination });
+            return localFileLink(destination, uploaded.originalName);
+          }
           const field = fields.get(id);
           return field ? displayAnswer(field, submission.answers[id]) : '';
         })];
     });
-    const csv = '\uFEFF' + [headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\n');
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', `attachment; filename="JASEU_Responses_${new Date().toISOString().slice(0, 10)}.csv"`);
-    res.send(csv);
+    const csvRows = [headers.map((cell) => csvCell(cell)), ...rows.map((row) => row.map((cell) => csvCell(cell, String(cell).startsWith('=HYPERLINK('))))];
+    const csv = '\uFEFF' + csvRows.map((row) => row.join(',')).join('\n');
+    const date = new Date().toISOString().slice(0, 10);
+    const archive = new ZipFile();
+    archive.outputStream.on('error', (error) => {
+      console.error('[export] archive failed:', error);
+      if (!res.headersSent) res.status(500).json({ error: 'Gagal membuat arsip unduhan.' });
+      else res.destroy(error);
+    });
+    res.setHeader('Content-Type', 'application/zip');
+    res.setHeader('Content-Disposition', `attachment; filename="JASEU_Responses_${date}.zip"`);
+    archive.outputStream.pipe(res);
+    archive.addBuffer(Buffer.from(csv), `JASEU_Responses_${date}.csv`);
+    archive.addBuffer(Buffer.from('Ekstrak seluruh isi ZIP terlebih dahulu, lalu buka file CSV dari folder hasil ekstrak agar link bukti dapat dibuka.\n'), 'PETUNJUK.txt');
+    for (const file of archiveFiles) archive.addFile(file.source, file.destination);
+    archive.end();
   });
 
   app.get('/api/admin/submissions/:id/files/:fieldId', (req, res) => {
@@ -307,13 +358,6 @@ export async function createApp() {
     res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox");
     res.setHeader('Cache-Control', 'private, max-age=3600');
     res.sendFile(file);
-  });
-
-  app.patch('/api/admin/submissions/:id/status', (req, res) => {
-    if (!STATUSES.includes(req.body?.status)) return res.status(400).json({ error: 'Status tidak valid.' });
-    const submission = updateSubmissionStatus(req.params.id, req.body.status);
-    if (!submission) return res.status(404).json({ error: 'Respons tidak ditemukan.' });
-    res.json({ submission });
   });
 
   app.delete('/api/admin/submissions/:id', (req, res) => {
