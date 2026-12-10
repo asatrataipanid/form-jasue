@@ -85,9 +85,9 @@ export function AdminPanel({ onLogout, onPublic }: { onLogout: () => void; onPub
             </button>
           ))}
         </nav>
-        <div className="hidden border-t border-[#E7D8DD] p-3 lg:block">
+        <footer className="hidden border-t border-[#E7D8DD] p-3 lg:block">
           <button type="button" onClick={onLogout} className="flex w-full items-center gap-2.5 rounded-md px-3 py-2 text-[13px] text-[#66515A] hover:bg-white hover:text-[#2D2025] cursor-pointer"><LogOut className="h-4 w-4" />Logout</button>
-        </div>
+        </footer>
       </aside>
 
       <header className="sticky top-0 z-20 hidden h-16 items-center justify-between border-b border-[#E7D8DD] bg-white px-6 lg:col-start-2 lg:flex">
