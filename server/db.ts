@@ -90,7 +90,6 @@ db.exec(`
     answers_json       TEXT NOT NULL,
     status             TEXT NOT NULL DEFAULT 'Pending'
                        CHECK (status IN ('Pending','Reviewed','Approved')),
-    sheet_synced       INTEGER NOT NULL DEFAULT 0,
     created_at         TEXT NOT NULL,
     FOREIGN KEY (campaign_id) REFERENCES campaigns(id),
     FOREIGN KEY (form_version_id) REFERENCES form_versions(id)
@@ -121,20 +120,8 @@ db.exec(`
     FOREIGN KEY (campaign_id) REFERENCES campaigns(id)
   );
 
-  CREATE TABLE IF NOT EXISTS sheet_columns (
-    campaign_id     TEXT NOT NULL,
-    field_id        TEXT NOT NULL,
-    column_index    INTEGER NOT NULL,
-    header_label    TEXT NOT NULL,
-    created_at      TEXT NOT NULL,
-    PRIMARY KEY (campaign_id, field_id),
-    UNIQUE (campaign_id, column_index),
-    FOREIGN KEY (campaign_id) REFERENCES campaigns(id)
-  );
-
   CREATE INDEX IF NOT EXISTS idx_submissions_created ON submissions (created_at DESC);
   CREATE INDEX IF NOT EXISTS idx_submissions_status ON submissions (status);
-  CREATE INDEX IF NOT EXISTS idx_submissions_sync ON submissions (sheet_synced);
   CREATE INDEX IF NOT EXISTS idx_submission_files_submission ON submission_files (submission_id);
 `);
 
@@ -169,7 +156,7 @@ function bootstrapCampaign() {
        external_gform_url, draft_revision, created_at, updated_at)
       VALUES (?, ?, ?, ?, ?, ?, 1, ?, 1, ?, ?)`)
       .run(CAMPAIGN_ID, CAMPAIGN_SLUG, page.title, stringify(schema), stringify(page), versionId,
-        config.externalGFormUrl || '', createdAt, createdAt);
+        '', createdAt, createdAt);
     db.prepare(`INSERT INTO form_versions
       (id, campaign_id, version_number, schema_json, page_json, published_at)
       VALUES (?, ?, 1, ?, ?, ?)`)
@@ -196,10 +183,10 @@ function migrateLegacyRegistrations() {
       };
       db.prepare(`INSERT OR IGNORE INTO submissions
         (id, registration_code, campaign_id, form_version_id, identity_value, answers_json,
-         status, sheet_synced, created_at)
-        VALUES (?, ?, ?, 'form-version-1', ?, ?, ?, ?, ?)`)
+         status, created_at)
+        VALUES (?, ?, ?, 'form-version-1', ?, ?, ?, ?)`)
         .run(row.id, row.registration_code, CAMPAIGN_ID, row.full_name, stringify(answers),
-          row.status, row.sheet_synced, row.created_at);
+          row.status, row.created_at);
       if (row.proof_file) {
         const filePath = path.join(UPLOAD_DIR, path.basename(row.proof_file));
         const size = fs.existsSync(filePath) ? fs.statSync(filePath).size : 0;
@@ -228,10 +215,6 @@ export function getCampaignDraft(): CampaignDraft {
     schema: parse(row.draft_schema_json),
     page: parse(row.draft_page_json),
     revision: row.draft_revision,
-    manuallyOpen: !!row.manually_open,
-    opensAt: row.opens_at,
-    closesAt: row.closes_at,
-    externalGFormUrl: row.external_gform_url,
   };
 }
 
@@ -240,11 +223,9 @@ export function saveCampaignDraft(input: Omit<CampaignDraft, 'revision'>, expect
   if (expectedRevision !== undefined && current.revision !== expectedRevision) {
     throw new Error('DRAFT_CONFLICT');
   }
-  db.prepare(`UPDATE campaigns SET draft_schema_json = ?, draft_page_json = ?, manually_open = ?,
-    opens_at = ?, closes_at = ?, external_gform_url = ?, draft_revision = draft_revision + 1,
-    updated_at = ? WHERE id = ?`)
-    .run(stringify(input.schema), stringify(input.page), input.manuallyOpen ? 1 : 0,
-      input.opensAt, input.closesAt, input.externalGFormUrl || '', now(), CAMPAIGN_ID);
+  db.prepare(`UPDATE campaigns SET draft_schema_json = ?, draft_page_json = ?,
+    draft_revision = draft_revision + 1, updated_at = ? WHERE id = ?`)
+    .run(stringify(input.schema), stringify(input.page), now(), CAMPAIGN_ID);
   return getCampaignDraft();
 }
 
@@ -303,15 +284,6 @@ export function restoreVersionToDraft(id: string): CampaignDraft | undefined {
   return getCampaignDraft();
 }
 
-export function campaignAvailability(): { available: boolean; reason?: string } {
-  const draft = getCampaignDraft();
-  const time = Date.now();
-  if (!draft.manuallyOpen) return { available: false, reason: draft.page.closedMessage };
-  if (draft.opensAt && new Date(draft.opensAt).getTime() > time) return { available: false, reason: draft.page.closedMessage };
-  if (draft.closesAt && new Date(draft.closesAt).getTime() <= time) return { available: false, reason: draft.page.closedMessage };
-  return { available: true };
-}
-
 function nextRegistrationCode(): string {
   const year = new Date().getFullYear();
   for (let i = 0; i < 30; i++) {
@@ -342,8 +314,8 @@ export function insertSubmission(input: {
   db.exec('BEGIN IMMEDIATE');
   try {
     db.prepare(`INSERT INTO submissions
-      (id, registration_code, campaign_id, form_version_id, identity_value, answers_json, status, sheet_synced, created_at)
-      VALUES (?, ?, ?, ?, ?, ?, 'Pending', 0, ?)`)
+      (id, registration_code, campaign_id, form_version_id, identity_value, answers_json, status, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, 'Pending', ?)`)
       .run(id, code, CAMPAIGN_ID, input.versionId, input.identityValue, stringify(input.answers), createdAt);
     const stmt = db.prepare(`INSERT INTO submission_files
       (id, submission_id, field_id, stored_name, original_name, mime_type, size_bytes, created_at)
@@ -373,7 +345,6 @@ function submissionDto(row: any): SubmissionSummary {
       url: `/api/admin/submissions/${row.id}/files/${file.field_id}`,
     }])),
     createdAt: row.created_at,
-    sheetSynced: !!row.sheet_synced,
   };
 }
 
@@ -404,16 +375,6 @@ export function getSubmissionFile(submissionId: string, fieldId: string): any | 
   return db.prepare('SELECT * FROM submission_files WHERE submission_id = ? AND field_id = ?').get(submissionId, fieldId) as any;
 }
 
-export function listUnsyncedSubmissions(): SubmissionSummary[] {
-  const rows = db.prepare(`SELECT s.*, v.version_number FROM submissions s
-    JOIN form_versions v ON v.id = s.form_version_id WHERE s.sheet_synced = 0 ORDER BY s.created_at ASC`).all() as unknown as any[];
-  return rows.map(submissionDto);
-}
-
-export function markSubmissionSynced(id: string) {
-  db.prepare('UPDATE submissions SET sheet_synced = 1 WHERE id = ?').run(id);
-}
-
 export function addCampaignAsset(input: { storedName: string; originalName: string; mimeType: string; sizeBytes: number }) {
   const id = crypto.randomUUID();
   db.prepare(`INSERT INTO campaign_assets
@@ -425,24 +386,6 @@ export function addCampaignAsset(input: { storedName: string; originalName: stri
 
 export function getCampaignAsset(id: string): any | undefined {
   return db.prepare('SELECT * FROM campaign_assets WHERE id = ?').get(id) as any;
-}
-
-export function getSheetColumns(): Array<{ field_id: string; column_index: number; header_label: string }> {
-  return db.prepare('SELECT field_id, column_index, header_label FROM sheet_columns WHERE campaign_id = ? ORDER BY column_index')
-    .all(CAMPAIGN_ID) as unknown as Array<{ field_id: string; column_index: number; header_label: string }>;
-}
-
-export function ensureSheetColumn(fieldId: string, label: string): number {
-  const existing = db.prepare('SELECT column_index FROM sheet_columns WHERE campaign_id = ? AND field_id = ?')
-    .get(CAMPAIGN_ID, fieldId) as any;
-  if (existing) return existing.column_index;
-  const max = Number((db.prepare('SELECT COALESCE(MAX(column_index), -1) AS n FROM sheet_columns WHERE campaign_id = ?')
-    .get(CAMPAIGN_ID) as any).n);
-  const index = max + 1;
-  db.prepare(`INSERT INTO sheet_columns (campaign_id, field_id, column_index, header_label, created_at)
-    VALUES (?, ?, ?, ?, ?)`)
-    .run(CAMPAIGN_ID, fieldId, index, label, now());
-  return index;
 }
 
 export function getConfigMap(): Record<string, string> { return configMap(); }

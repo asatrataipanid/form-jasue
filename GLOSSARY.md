@@ -19,7 +19,6 @@ Project vocabulary for the JASEU campaign form. Use these terms consistently in 
 | **Submission Answer** | A value keyed by stable field ID inside a submission. |
 | **Submission File** | A protected uploaded image or PDF associated with one submission and field. |
 | **Public Page Configuration** | Editable banner, focal point, campaign copy, Instagram link, submit copy, consent copy, success copy, and closed-form copy. |
-| **Availability** | Whether the campaign accepts submissions, based on manual state and optional opening/closing times. |
 | **Publish** | Validate the draft, create an immutable version, and make it active for newly opened forms. |
 | **Restore** | Copy an old version into the draft; publishing it creates a new version rather than mutating history. |
 | **Legacy Registration** | A row created by the current hard-coded form before the dynamic form migration. |

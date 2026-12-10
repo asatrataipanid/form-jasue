@@ -1,6 +1,6 @@
 # ADR 001: Use an immutable, versioned dynamic campaign form
 
-- **Status:** Accepted
+- **Status:** Accepted, with Google Sheets and scheduling portions superseded by ADR 002
 - **Date:** 2026-04-27
 
 ## Context

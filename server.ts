@@ -9,7 +9,6 @@ import {
   ASSET_DIR,
   UPLOAD_DIR,
   addCampaignAsset,
-  campaignAvailability,
   deleteSubmission,
   getCampaignAsset,
   getCampaignDraft,
@@ -34,7 +33,6 @@ import {
   requireAdmin,
   setSession,
 } from './server/auth';
-import { sheetsEnabled, syncPendingToSheet } from './server/sheets';
 import {
   CampaignDraft,
   FormSchema,
@@ -131,28 +129,15 @@ export async function createApp() {
   app.get('/api/form', (_req, res) => {
     const version = getPublishedVersion();
     const payload = versionPayload(version);
-    const availability = campaignAvailability();
     res.json({
       campaignId: version.campaign_id,
       versionId: version.id,
       versionNumber: version.version_number,
       schema: payload.schema,
       page: payload.page,
-      available: availability.available,
-      unavailableReason: availability.available ? undefined : payload.page.closedMessage,
+      available: true,
       submissionToken: signSubmissionToken(version.id),
     });
-  });
-
-  app.get('/api/config', (_req, res) => {
-    const version = versionPayload(getPublishedVersion());
-    const draft = getCampaignDraft();
-    res.json({ config: {
-      externalGFormUrl: draft.externalGFormUrl,
-      officialIgHandle: version.page.officialIgHandle,
-      officialWebsiteUrl: 'https://jaseu.co.id/',
-      minFollowersRequirement: version.schema.rules[0]?.minimum || 0,
-    } });
   });
 
   app.get('/api/public/assets/:id', (req, res) => {
@@ -171,8 +156,6 @@ export async function createApp() {
       return res.status(400).json({ error: 'Upload tidak valid.' });
     });
   }, async (req, res) => {
-    const availability = campaignAvailability();
-    if (!availability.available) return res.status(403).json({ error: availability.reason || 'Pendaftaran ditutup.' });
     const versionId = String(req.body?.versionId || '');
     if (!verifySubmissionToken(req.body?.submissionToken, versionId)) return res.status(400).json({ error: 'Sesi form tidak valid atau sudah kedaluwarsa. Muat ulang halaman.' });
     const version = getVersion(versionId);
@@ -216,7 +199,6 @@ export async function createApp() {
         answers,
         files: prepared.map(({ buffer: _buffer, ...file }) => file),
       });
-      void syncPendingToSheet();
       res.status(201).json({ submission });
     } catch (error) {
       for (const name of written) fs.rmSync(path.join(UPLOAD_DIR, name), { force: true });
@@ -236,7 +218,7 @@ export async function createApp() {
   app.use('/api/admin', requireAdmin);
 
   app.get('/api/admin/campaign', (_req, res) => {
-    res.json({ draft: getCampaignDraft(), versions: listVersions().map(versionPayload), sheets: { enabled: sheetsEnabled() } });
+    res.json({ draft: getCampaignDraft(), versions: listVersions().map(versionPayload) });
   });
 
   app.put('/api/admin/campaign/draft', (req, res) => {
@@ -248,10 +230,6 @@ export async function createApp() {
       const draft = saveCampaignDraft({
         schema: input.schema,
         page: input.page,
-        manuallyOpen: input.manuallyOpen !== false,
-        opensAt: input.opensAt || null,
-        closesAt: input.closesAt || null,
-        externalGFormUrl: String(input.externalGFormUrl || '').slice(0, 500),
       }, Number(req.body.revision));
       res.json({ draft });
     } catch (error) {
@@ -345,11 +323,6 @@ export async function createApp() {
     res.json({ ok: true });
   });
 
-  app.post('/api/admin/sheets/sync', async (_req, res) => {
-    const result = await syncPendingToSheet();
-    res.json({ ...result, submissions: listSubmissions() });
-  });
-
   app.use('/api', (_req, res) => res.status(404).json({ error: 'Not found' }));
 
   const distPath = path.resolve(__dirname, 'dist');
@@ -369,9 +342,7 @@ async function startServer() {
   const port = Number(process.env.PORT) || 3000;
   app.listen(port, '0.0.0.0', () => {
     console.log(`JASEU HAIRGLOW AFFAIR running on port ${port} (${isDev ? 'dev' : 'production'})`);
-    console.log(`Google Sheets sync: ${sheetsEnabled() ? 'enabled' : 'disabled (missing env)'}`);
     if (!adminConfigured()) console.warn('WARNING: ADMIN_PASSWORD not set — admin panel is locked.');
-    void syncPendingToSheet();
   });
 }
 

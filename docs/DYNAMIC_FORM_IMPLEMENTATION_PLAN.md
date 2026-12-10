@@ -1,6 +1,6 @@
 # JASEU Dynamic Form & Page Configuration — Implementation Plan
 
-**Status:** Approved for implementation  
+**Status:** Implemented; partially superseded by [`ADR 002`](adr/002-remove-google-sheets-and-campaign-scheduling.md). Google Sheets synchronization and campaign scheduling must not be reintroduced.
 **Audience:** Coding LLMs and maintainers  
 **Project:** `form-jasue`  
 **Decision record:** [`docs/adr/001-versioned-dynamic-campaign-form.md`](adr/001-versioned-dynamic-campaign-form.md)  

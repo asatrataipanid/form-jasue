@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowDown, ArrowUp, CalendarDays, ClipboardList, Copy, Database, Eye, FileText, GripVertical, History, Image, LogOut, Plus, Save, Send, Settings2, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, ClipboardList, Copy, Eye, FileText, GripVertical, History, Image, LogOut, Plus, Save, Send, Settings2, Trash2 } from 'lucide-react';
 import { CampaignDraft, FieldType, FormField, FormSchema, PageConfig, SubmissionSummary } from '../types';
 import { SubmissionsSection } from './SubmissionsSection';
 
 interface VersionInfo { id: string; versionNumber: number; schema: FormSchema; page: PageConfig; publishedAt: string }
-type Tab = 'responses' | 'configuration' | 'integrations' | 'settings';
+type Tab = 'responses' | 'configuration';
 
 export function AdminPanel({ onLogout, onPublic }: { onLogout: () => void; onPublic: () => void }) {
   const [tab, setTab] = useState<Tab>('responses');
@@ -62,8 +62,6 @@ export function AdminPanel({ onLogout, onPublic }: { onLogout: () => void; onPub
   const tabs: Array<[Tab, string, React.ComponentType<{ className?: string }>]> = [
     ['responses', 'Respons', ClipboardList],
     ['configuration', 'Konfigurasi', Settings2],
-    ['integrations', 'Google Sheets', Database],
-    ['settings', 'Jadwal Campaign', CalendarDays],
   ];
 
   if (!draft) return <main className="grid min-h-screen place-items-center bg-[#FDF2F2]"><p>Memuat panel admin…</p></main>;
@@ -102,10 +100,8 @@ export function AdminPanel({ onLogout, onPublic }: { onLogout: () => void; onPub
       </header>
 
       <main className="min-w-0 overflow-y-auto p-4 sm:p-6 lg:col-start-2 lg:row-start-2 lg:h-[calc(100dvh-64px)] lg:p-8">
-        {tab === 'responses' && <SubmissionsSection submissions={submissions} versions={versions} summaryFieldIds={draft.schema.summaryFieldIds} onStatus={async (id, status) => { const response = await fetch(`/api/admin/submissions/${id}/status`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) }); if (response.ok) setSubmissions((items) => items.map((item) => item.id === id ? { ...item, status } : item)); }} onDelete={async (id) => { const response = await fetch(`/api/admin/submissions/${id}`, { method: 'DELETE' }); if (response.ok) setSubmissions((items) => items.filter((item) => item.id !== id)); }} onSync={async () => { const response = await fetch('/api/admin/sheets/sync', { method: 'POST' }); const data = await response.json(); if (data.submissions) setSubmissions(data.submissions); return data.error ? `Sync gagal: ${data.error}` : `${data.synced} respons tersinkron.`; }} />}
+        {tab === 'responses' && <SubmissionsSection submissions={submissions} versions={versions} summaryFieldIds={draft.schema.summaryFieldIds} onStatus={async (id, status) => { const response = await fetch(`/api/admin/submissions/${id}/status`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) }); if (response.ok) setSubmissions((items) => items.map((item) => item.id === id ? { ...item, status } : item)); }} onDelete={async (id) => { const response = await fetch(`/api/admin/submissions/${id}`, { method: 'DELETE' }); if (response.ok) setSubmissions((items) => items.filter((item) => item.id !== id)); }} />}
         {tab === 'configuration' && <ConfigurationWorkspace draft={draft} versions={versions} dirty={dirty} message={message} onDraftChange={updateDraft} onPreview={() => setShowPreview(true)} onSave={() => void save()} onPublish={() => void publish()} onRestore={restoreVersion} />}
-        {tab === 'integrations' && <SettingsPageActions dirty={dirty} message={message} onSave={() => void save()}><Integrations draft={draft} onChange={updateDraft} onSync={async () => { const response = await fetch('/api/admin/sheets/sync', { method: 'POST' }); const data = await response.json(); setMessage(data.error ? `Sync gagal: ${data.error}` : `${data.synced} respons tersinkron.`); }} /></SettingsPageActions>}
-        {tab === 'settings' && <SettingsPageActions dirty={dirty} message={message} onSave={() => void save()}><CampaignSettings draft={draft} onChange={updateDraft} /></SettingsPageActions>}
       </main>
       {showPreview && <DraftPreview draft={draft} onClose={() => setShowPreview(false)} />}
     </div>
@@ -139,7 +135,7 @@ function ConfigurationWorkspace({ draft, versions, dirty, message, onDraftChange
             <span className="rounded-sm bg-[#F2E2E8] px-2 py-1 font-medium text-[#8E1745]">Versi aktif {activeVersion}</span>
             <span className="text-[#7A626C]">{activeFields} field aktif</span>
             <span aria-hidden="true" className="text-[#C3AAB3]">·</span>
-            <span className={draft.manuallyOpen ? 'text-green-700' : 'text-amber-700'}>{draft.manuallyOpen ? 'Pendaftaran dibuka' : 'Pendaftaran ditutup'}</span>
+            <span className="text-green-700">Form aktif</span>
           </div>
           <p className="mt-5 text-[11px] font-medium uppercase tracking-[0.08em] text-[#A02A58]">Konfigurasi campaign</p>
           <h1 className="mt-1 max-w-2xl font-serif-display text-[clamp(1.75rem,3vw,2.5rem)] leading-[1.08] text-[#321D25]">Atur pengalaman pendaftaran dalam satu tempat.</h1>
@@ -167,10 +163,6 @@ function ConfigurationWorkspace({ draft, versions, dirty, message, onDraftChange
     {section === 'page' && <Appearance page={draft.page} onChange={(page) => onDraftChange({ ...draft, page })} />}
     {section === 'history' && <VersionHistory versions={versions} onRestore={onRestore} />}
   </section>;
-}
-
-function SettingsPageActions({ dirty, message, onSave, children }: { dirty: boolean; message: string; onSave: () => void; children: React.ReactNode }) {
-  return <div className="mx-auto max-w-5xl"><div className="mb-5 flex flex-wrap items-center justify-between gap-3"><div aria-live="polite">{dirty && <span className="text-xs font-medium text-amber-700">Perubahan belum disimpan.</span>}{message && <p className="text-xs text-[#6C555F]">{message}</p>}</div><button type="button" onClick={onSave} className="inline-flex items-center gap-2 rounded-md bg-[#A51D50] px-4 py-2 text-sm font-medium text-white hover:bg-[#881541] cursor-pointer"><Save className="h-4 w-4" />Simpan Perubahan</button></div>{children}</div>;
 }
 
 function DraftPreview({ draft, onClose }: { draft: CampaignDraft; onClose: () => void }) {
@@ -222,5 +214,3 @@ function Appearance({ page, onChange }: { page: PageConfig; onChange: (page: Pag
 }
 
 function VersionHistory({ versions, onRestore }: { versions: VersionInfo[]; onRestore: (id: string) => void }) { return <section><div className="mb-5"><p className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#A02A58]">Riwayat versi</p><h2 className="mt-1 font-serif-display text-2xl text-[#321D25]">Versi yang pernah dipublikasikan</h2><p className="mt-1 max-w-prose text-sm text-[#6C555F]">Versi aktif berada paling atas. Menyalin versi lama hanya mengubah draft; form publik tetap aman sampai Anda menekan Publikasikan.</p></div><div className="overflow-hidden rounded-lg border border-[#E5D2D9] bg-white">{versions.map((version, index) => <div key={version.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EEE1E5] p-4 last:border-0"><div className="flex items-center gap-3"><span className="grid h-9 w-9 place-items-center rounded-md bg-[#F5E8EC] font-mono-tabular text-sm font-semibold text-[#8E1745]">v{version.versionNumber}</span><div><div className="flex items-center gap-2"><strong className="text-sm text-[#38262D]">{version.page.title}</strong>{index === 0 && <span className="rounded-sm bg-green-100 px-2 py-0.5 text-[11px] font-medium text-green-800">Aktif</span>}</div><p className="text-xs text-[#806A73]">{new Date(version.publishedAt).toLocaleString('id-ID')} · {version.schema.fields.filter((field) => !field.archived).length} field</p></div></div><button type="button" onClick={() => onRestore(version.id)} className="rounded-md border border-[#D8C2CA] bg-white px-3 py-2 text-xs font-medium text-[#5C4650] hover:bg-[#FFF8FA] cursor-pointer">Gunakan sebagai draft</button></div>)}</div></section>; }
-function Integrations({ draft, onChange, onSync }: { draft: CampaignDraft; onChange: (draft: CampaignDraft) => void; onSync: () => void }) { return <section><p className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#A02A58]">Integrasi</p><h1 className="mt-1 font-serif-display text-2xl text-[#321D25]">Google Sheets</h1><div className="mt-5 max-w-2xl space-y-4 rounded-lg border border-[#E5D2D9] bg-white p-5"><p className="text-sm text-[#65545B]">Respons menggunakan kolom dinamis berdasarkan ID field. Field baru ditambahkan sebagai kolom baru.</p><label className="block text-xs font-semibold">URL Google Form eksternal (opsional)<input type="url" value={draft.externalGFormUrl} onChange={(event) => onChange({ ...draft, externalGFormUrl: event.target.value })} className="mt-1 w-full rounded-md border border-[#D9B8C3] px-3 py-2 text-sm" /></label><button type="button" onClick={onSync} className="rounded-md bg-[#B7195A] px-4 py-2 text-sm font-semibold text-white cursor-pointer">Sync Sekarang</button></div></section>; }
-function CampaignSettings({ draft, onChange }: { draft: CampaignDraft; onChange: (draft: CampaignDraft) => void }) { return <section><p className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#A02A58]">Jadwal campaign</p><h1 className="mt-1 font-serif-display text-2xl text-[#321D25]">Ketersediaan Form</h1><div className="mt-5 max-w-2xl space-y-4 rounded-lg border border-[#E5D2D9] bg-white p-5"><label className="flex items-center gap-3 text-sm font-semibold"><input type="checkbox" checked={draft.manuallyOpen} onChange={(event) => onChange({ ...draft, manuallyOpen: event.target.checked })} />Form dibuka secara manual</label><label className="block text-xs font-semibold">Jadwal buka (opsional)<input type="datetime-local" value={draft.opensAt?.slice(0, 16) || ''} onChange={(event) => onChange({ ...draft, opensAt: event.target.value ? new Date(event.target.value).toISOString() : null })} className="mt-1 w-full rounded-md border border-[#D9B8C3] px-3 py-2 text-sm" /></label><label className="block text-xs font-semibold">Jadwal tutup (opsional)<input type="datetime-local" value={draft.closesAt?.slice(0, 16) || ''} onChange={(event) => onChange({ ...draft, closesAt: event.target.value ? new Date(event.target.value).toISOString() : null })} className="mt-1 w-full rounded-md border border-[#D9B8C3] px-3 py-2 text-sm" /></label></div></section>; }

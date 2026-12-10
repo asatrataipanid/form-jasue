@@ -76,10 +76,6 @@ export interface CampaignDraft {
   schema: FormSchema;
   page: PageConfig;
   revision: number;
-  manuallyOpen: boolean;
-  opensAt: string | null;
-  closesAt: string | null;
-  externalGFormUrl: string;
 }
 
 export interface PublicFormPayload {
@@ -103,7 +99,6 @@ export interface SubmissionSummary {
   answers: Record<string, unknown>;
   files: Record<string, { id: string; originalName: string; url: string }>;
   createdAt: string;
-  sheetSynced: boolean;
 }
 
 export const DEFAULT_FIELD_IDS = {
