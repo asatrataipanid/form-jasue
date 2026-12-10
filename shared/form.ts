@@ -55,6 +55,13 @@ export interface FormSchema {
   rules: SumMinimumRule[];
 }
 
+export interface SocialMediaConfig {
+  id: string;
+  name: string;
+  username: string;
+  url: string;
+}
+
 export interface PageConfig {
   bannerUrl: string;
   bannerAlt: string;
@@ -63,8 +70,7 @@ export interface PageConfig {
   eyebrow: string;
   title: string;
   description: string;
-  officialIgHandle: string;
-  officialIgUrl: string;
+  socialMedia: SocialMediaConfig[];
   submitLabel: string;
   consentText: string;
   successTitle: string;
@@ -93,7 +99,6 @@ export interface SubmissionSummary {
   id: string;
   registrationCode: string;
   identityValue: string;
-  status: 'Pending' | 'Reviewed' | 'Approved';
   formVersionId: string;
   versionNumber: number;
   answers: Record<string, unknown>;
@@ -196,8 +201,14 @@ export const DEFAULT_PAGE: PageConfig = {
   title: 'JASEU HAIRGLOW AFFAIR',
   description:
     'Lengkapi formulir pendaftaran di bawah ini. Persyaratan wajib memiliki minimal 3.000 followers gabungan Instagram dan TikTok serta melampirkan bukti follow Instagram JASEU.',
-  officialIgHandle: '@jaseu.id',
-  officialIgUrl: 'https://instagram.com/jaseu.id',
+  socialMedia: [
+    {
+      id: 'instagram',
+      name: 'Instagram',
+      username: '@jaseu.id',
+      url: 'https://instagram.com/jaseu.id',
+    },
+  ],
   submitLabel: 'Kirim Pendaftaran JASEU HAIRGLOW AFFAIR',
   consentText:
     'Saya memastikan data yang diisi benar dan bersedia mengikuti ketentuan campaign JASEU.',
@@ -205,6 +216,33 @@ export const DEFAULT_PAGE: PageConfig = {
   successMessage: 'Data pendaftaran Anda telah kami terima.',
   closedMessage: 'Pendaftaran saat ini sedang ditutup.',
 };
+
+export function normalizePageConfig(input: unknown): PageConfig {
+  const page = input && typeof input === 'object' ? input as Record<string, unknown> : {};
+  const hasConfiguredSocialMedia = Array.isArray(page.socialMedia);
+  const configuredSocialMedia = hasConfiguredSocialMedia
+    ? (page.socialMedia as unknown[]).map((item, index) => {
+        const social = item && typeof item === 'object' ? item as Record<string, unknown> : {};
+        return {
+          id: String(social.id || `social-${index + 1}`),
+          name: String(social.name || ''),
+          username: String(social.username || ''),
+          url: String(social.url || ''),
+        };
+      })
+    : [];
+  const legacyHandle = typeof page.officialIgHandle === 'string' ? page.officialIgHandle : '';
+  const legacyUrl = typeof page.officialIgUrl === 'string' ? page.officialIgUrl : '';
+  const socialMedia = hasConfiguredSocialMedia
+    ? configuredSocialMedia
+    : legacyHandle || legacyUrl
+      ? [{ id: 'instagram', name: 'Instagram', username: legacyHandle, url: legacyUrl }]
+      : structuredClone(DEFAULT_PAGE.socialMedia);
+  const normalized = { ...DEFAULT_PAGE, ...page, socialMedia } as PageConfig & Record<string, unknown>;
+  delete normalized.officialIgHandle;
+  delete normalized.officialIgUrl;
+  return normalized;
+}
 
 const textTypes: FieldType[] = ['short_text', 'long_text', 'email', 'phone', 'url', 'date'];
 const choiceTypes: FieldType[] = ['select', 'radio', 'checkbox_group'];

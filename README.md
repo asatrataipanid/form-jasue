@@ -7,10 +7,10 @@ React + Vite frontend, Express backend, SQLite (`node:sqlite`, Node ≥ 22.13), 
 Open `/admin`, sign in with `ADMIN_PASSWORD`, then use:
 
 - **Konfigurasi → Isi Form** to add, edit, archive, and reorder fields.
-- **Konfigurasi → Banner & Teks** to change the banner, focal point, and public copy.
+- **Konfigurasi → Banner & Teks** to change the banner, focal point, public copy, and social media accounts.
 - **Konfigurasi → Riwayat Versi** to restore an older version into the draft.
 - Use the publish button directly in the configuration page to publish an immutable form version.
-- **Respons** to review dynamic answers and download CSV.
+- **Respons** to review dynamic answers and download a ZIP containing the CSV plus uploaded proof files. File columns in the CSV use relative links into the `bukti/` folder.
 
 Draft changes are not public until published. Existing registrations are migrated to Form Version 1 while the legacy table is retained for rollback safety.
 

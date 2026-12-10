@@ -10,9 +10,8 @@ import {
   FormSchema,
   PageConfig,
   SubmissionSummary,
+  normalizePageConfig,
 } from '../shared/form';
-
-export type RegistrationStatus = 'Approved' | 'Reviewed' | 'Pending';
 export const CAMPAIGN_ID = 'campaign-default';
 export const CAMPAIGN_SLUG = 'jaseu-hairglow-affair';
 export const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(process.cwd(), 'data'));
@@ -142,10 +141,15 @@ function bootstrapCampaign() {
   const schema: FormSchema = structuredClone(DEFAULT_SCHEMA);
   schema.rules[0].minimum = minFollowers;
   schema.rules[0].failureMessage = `Persyaratan minimal adalah ${minFollowers.toLocaleString('id-ID')} followers gabungan Instagram dan TikTok.`;
+  const legacyHandle = config.officialIgHandle || DEFAULT_PAGE.socialMedia[0].username;
   const page: PageConfig = {
     ...DEFAULT_PAGE,
-    officialIgHandle: config.officialIgHandle || DEFAULT_PAGE.officialIgHandle,
-    officialIgUrl: `https://instagram.com/${(config.officialIgHandle || DEFAULT_PAGE.officialIgHandle).replace(/^@/, '')}`,
+    socialMedia: [{
+      id: 'instagram',
+      name: 'Instagram',
+      username: legacyHandle,
+      url: `https://instagram.com/${legacyHandle.replace(/^@/, '')}`,
+    }],
   };
   const createdAt = now();
   const versionId = 'form-version-1';
@@ -213,7 +217,7 @@ export function getCampaignDraft(): CampaignDraft {
   const row = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(CAMPAIGN_ID) as any;
   return {
     schema: parse(row.draft_schema_json),
-    page: parse(row.draft_page_json),
+    page: normalizePageConfig(parse(row.draft_page_json)),
     revision: row.draft_revision,
   };
 }
@@ -225,7 +229,7 @@ export function saveCampaignDraft(input: Omit<CampaignDraft, 'revision'>, expect
   }
   db.prepare(`UPDATE campaigns SET draft_schema_json = ?, draft_page_json = ?,
     draft_revision = draft_revision + 1, updated_at = ? WHERE id = ?`)
-    .run(stringify(input.schema), stringify(input.page), now(), CAMPAIGN_ID);
+    .run(stringify(input.schema), stringify(normalizePageConfig(input.page)), now(), CAMPAIGN_ID);
   return getCampaignDraft();
 }
 
@@ -335,7 +339,6 @@ function submissionDto(row: any): SubmissionSummary {
     id: row.id,
     registrationCode: row.registration_code,
     identityValue: row.identity_value,
-    status: row.status,
     formVersionId: row.form_version_id,
     versionNumber: row.version_number,
     answers: parse(row.answers_json),
@@ -358,11 +361,6 @@ export function listSubmissions(): SubmissionSummary[] {
   const rows = db.prepare(`SELECT s.*, v.version_number FROM submissions s
     JOIN form_versions v ON v.id = s.form_version_id ORDER BY s.created_at DESC`).all() as unknown as any[];
   return rows.map(submissionDto);
-}
-
-export function updateSubmissionStatus(id: string, status: RegistrationStatus): SubmissionSummary | undefined {
-  db.prepare('UPDATE submissions SET status = ? WHERE id = ?').run(status, id);
-  return getSubmission(id);
 }
 
 export function deleteSubmission(id: string): { storedNames: string[] } {

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_FIELD_IDS, DEFAULT_SCHEMA, validateAnswers, validateSchema } from './form';
+import { DEFAULT_FIELD_IDS, DEFAULT_PAGE, DEFAULT_SCHEMA, normalizePageConfig, validateAnswers, validateSchema } from './form';
 
 test('default schema is valid', () => {
   assert.deepEqual(validateSchema(DEFAULT_SCHEMA), []);
@@ -27,6 +27,27 @@ test('combined followers rule rejects ineligible answers', () => {
     [DEFAULT_FIELD_IDS.tiktokFollowers]: 100,
   }, new Set([DEFAULT_FIELD_IDS.followProof]));
   assert.ok(result.errors['rule:rule-min-followers']);
+});
+
+test('legacy Instagram config is migrated to social media config', () => {
+  const page = normalizePageConfig({
+    ...DEFAULT_PAGE,
+    socialMedia: undefined,
+    officialIgHandle: '@legacy',
+    officialIgUrl: 'https://instagram.com/legacy',
+  });
+  assert.deepEqual(page.socialMedia, [{
+    id: 'instagram',
+    name: 'Instagram',
+    username: '@legacy',
+    url: 'https://instagram.com/legacy',
+  }]);
+  assert.equal('officialIgHandle' in page, false);
+});
+
+test('an explicitly empty social media list stays empty', () => {
+  const page = normalizePageConfig({ ...DEFAULT_PAGE, socialMedia: [] });
+  assert.deepEqual(page.socialMedia, []);
 });
 
 test('required file is enforced', () => {

@@ -7,19 +7,17 @@ interface Props {
   submissions: SubmissionSummary[];
   versions: VersionInfo[];
   summaryFieldIds: string[];
-  onStatus: (id: string, status: SubmissionSummary['status']) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
 }
 
-export function SubmissionsSection({ submissions, versions, summaryFieldIds, onStatus, onDelete }: Props) {
+export function SubmissionsSection({ submissions, versions, summaryFieldIds, onDelete }: Props) {
   const [query, setQuery] = useState('');
-  const [status, setStatus] = useState('ALL');
   const [detail, setDetail] = useState<SubmissionSummary | null>(null);
   const versionMap = useMemo(() => new Map(versions.map((version) => [version.id, version])), [versions]);
   const currentSchema = versions[0]?.schema;
   const filtered = submissions.filter((submission) => {
     const text = `${submission.registrationCode} ${submission.identityValue} ${JSON.stringify(submission.answers)}`.toLowerCase();
-    return (status === 'ALL' || submission.status === status) && text.includes(query.toLowerCase());
+    return text.includes(query.toLowerCase());
   });
   const fieldLabel = (id: string) => currentSchema?.fields.find((field) => field.id === id)?.label || id;
   const answer = (submission: SubmissionSummary, id: string) => {
@@ -33,16 +31,15 @@ export function SubmissionsSection({ submissions, versions, summaryFieldIds, onS
     <section className="space-y-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div><p className="text-xs font-semibold text-[#B7195A]">RESPONSES</p><h1 className="text-3xl font-semibold text-black">Data Pendaftar ({submissions.length})</h1></div>
-        <a href="/api/admin/submissions/export.csv" className="rounded-md bg-[#B7195A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#99164B]"><Download className="mr-1 inline h-4 w-4" />Unduh CSV</a>
+        <a href="/api/admin/submissions/export.zip" className="rounded-md bg-[#B7195A] px-4 py-2 text-xs font-semibold text-white hover:bg-[#99164B]"><Download className="mr-1 inline h-4 w-4" />Unduh CSV + Bukti</a>
       </div>
-      <div className="flex flex-col gap-3 rounded-lg border border-[#E7CCD5] bg-white p-4 sm:flex-row">
-        <input aria-label="Cari pendaftar" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Cari nama, kode, atau jawaban…" className="min-h-10 flex-1 rounded-md border border-[#D9B8C3] px-3 text-sm" />
-        <select aria-label="Filter status" value={status} onChange={(event) => setStatus(event.target.value)} className="rounded-md border border-[#D9B8C3] px-3 text-sm"><option value="ALL">Semua status</option><option value="Pending">Menunggu</option><option value="Reviewed">Ditinjau</option><option value="Approved">Disetujui</option></select>
+      <div className="rounded-lg border border-[#E7CCD5] bg-white p-4">
+        <input aria-label="Cari pendaftar" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Cari nama, kode, atau jawaban…" className="min-h-10 w-full rounded-md border border-[#D9B8C3] px-3 text-sm" />
       </div>
       <div className="overflow-x-auto rounded-lg border border-[#E7CCD5] bg-white">
         <table className="w-full min-w-[850px] text-left text-sm">
-          <thead className="border-b border-[#E7CCD5] bg-[#FDF5F8] text-xs"><tr><th className="p-3">Identitas</th>{summaryFieldIds.map((id) => <th key={id} className="p-3">{fieldLabel(id)}</th>)}<th className="p-3">Status</th><th className="p-3">Aksi</th></tr></thead>
-          <tbody>{filtered.map((submission) => <tr key={submission.id} className="border-b border-[#F0DDE3] last:border-0"><td className="p-3"><strong>{submission.identityValue}</strong><div className="text-xs text-[#65545B]">{submission.registrationCode} · v{submission.versionNumber}</div></td>{summaryFieldIds.map((id) => <td key={id} className="p-3 max-w-48 truncate">{answer(submission, id)}</td>)}<td className="p-3"><select aria-label={`Status ${submission.identityValue}`} value={submission.status} onChange={(event) => onStatus(submission.id, event.target.value as SubmissionSummary['status'])} className="rounded-md border border-[#D9B8C3] p-2 text-xs"><option value="Pending">Menunggu</option><option value="Reviewed">Ditinjau</option><option value="Approved">Disetujui</option></select></td><td className="p-3"><div className="flex gap-1"><button type="button" aria-label={`Lihat ${submission.identityValue}`} onClick={() => setDetail(submission)} className="rounded-md p-2 hover:bg-[#FDF2F2] cursor-pointer"><Eye className="h-4 w-4" /></button><button type="button" aria-label={`Hapus ${submission.identityValue}`} onClick={() => confirm('Hapus respons ini?') && onDelete(submission.id)} className="rounded-md p-2 text-red-700 hover:bg-red-50 cursor-pointer"><Trash2 className="h-4 w-4" /></button></div></td></tr>)}</tbody>
+          <thead className="border-b border-[#E7CCD5] bg-[#FDF5F8] text-xs"><tr><th className="p-3">Identitas</th>{summaryFieldIds.map((id) => <th key={id} className="p-3">{fieldLabel(id)}</th>)}<th className="p-3">Aksi</th></tr></thead>
+          <tbody>{filtered.map((submission) => <tr key={submission.id} className="border-b border-[#F0DDE3] last:border-0"><td className="p-3"><strong>{submission.identityValue}</strong><div className="text-xs text-[#65545B]">{submission.registrationCode} · v{submission.versionNumber}</div></td>{summaryFieldIds.map((id) => <td key={id} className="p-3 max-w-48 truncate">{answer(submission, id)}</td>)}<td className="p-3"><div className="flex gap-1"><button type="button" aria-label={`Lihat ${submission.identityValue}`} onClick={() => setDetail(submission)} className="rounded-md p-2 hover:bg-[#FDF2F2] cursor-pointer"><Eye className="h-4 w-4" /></button><button type="button" aria-label={`Hapus ${submission.identityValue}`} onClick={() => confirm('Hapus respons ini?') && onDelete(submission.id)} className="rounded-md p-2 text-red-700 hover:bg-red-50 cursor-pointer"><Trash2 className="h-4 w-4" /></button></div></td></tr>)}</tbody>
         </table>
         {!filtered.length && <p className="p-10 text-center text-sm text-[#65545B]">Tidak ada respons yang sesuai.</p>}
       </div>
